@@ -136,6 +136,27 @@
 
                 <hr class="border-gray-700 my-3">
 
+                <!-- Twitch Turbo Subscription -->
+                <div class="bg-purple-950/35 p-3 rounded border border-purple-500/40">
+                    <div class="flex items-center justify-between gap-2 mb-1">
+                        <span class="text-sm font-semibold text-purple-200">Twitch Turbo</span>
+                        <span class="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300">Monatlich</span>
+                    </div>
+                    <p class="text-[11px] text-gray-300 leading-relaxed mb-2.5">
+                        Werbefreies Schauen auf Twitch, extra Emote-Sets, Chat-Abzeichen &amp; individuelle Namensfarbe. Der Abschluss erfolgt direkt über dein Twitch-Konto auf Twitch.tv.
+                    </p>
+                    <div class="flex gap-2">
+                        <a href="https://www.twitch.tv/turbo" target="_blank" rel="noopener noreferrer" class="flex-1 text-center bg-purple-600 hover:bg-purple-500 text-white py-2 px-2.5 rounded text-xs font-semibold transition-colors">
+                            Turbo abonnieren
+                        </a>
+                        <a href="https://www.twitch.tv/subscriptions?tab=turbo" target="_blank" rel="noopener noreferrer" class="bg-gray-700 hover:bg-gray-600 text-gray-200 py-2 px-2.5 rounded text-xs font-medium transition-colors">
+                            Verwalten
+                        </a>
+                    </div>
+                </div>
+
+                <hr class="border-gray-700 my-3">
+
                 <!-- Backup/Restore -->
                 <div>
                     <label class="block text-xs font-medium text-gray-400 mb-2">Streamer-Liste Backup</label>
@@ -766,7 +787,7 @@
                         </div>
                         <div id="clips-offline-${user.login}" class="p-3 flex flex-col gap-3" onclick="event.stopPropagation()"></div>
                     </div>
-                </div>`;
+                `;
                 
                 container.insertAdjacentHTML('beforeend', cardHtml + accordionHtml);
             }
