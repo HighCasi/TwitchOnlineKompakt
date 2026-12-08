@@ -60,7 +60,7 @@
         </div>
 
         <!-- Global Top 5 Dropdown -->
-        <div class="mb-8 bg-gray-800/70 border border-gray-700 rounded-xl overflow-hidden shadow-md">
+        <div class="mb-3 bg-gray-800/70 border border-gray-700 rounded-xl overflow-hidden shadow-md">
             <button type="button" onclick="toggleGlobalTop5Dropdown()" class="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-gray-800 transition-colors">
                 <span class="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-300">
                     <span class="w-2 h-2 rounded-full bg-blue-400"></span>
@@ -72,6 +72,24 @@
             </button>
             <div id="globalTop5DropdownContent" class="hidden border-t border-gray-700/80 p-3 bg-gray-900/60">
                 <div id="globalTop5StreamersList" class="flex flex-col gap-2">
+                    <p class="text-gray-500 text-xs text-center py-2">Zum Laden öffnen...</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- German Lowest 10 Viewers Dropdown -->
+        <div class="mb-8 bg-gray-800/70 border border-gray-700 rounded-xl overflow-hidden shadow-md">
+            <button type="button" onclick="toggleLowestDe10Dropdown()" class="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-gray-800 transition-colors">
+                <span class="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-300">
+                    <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+                    DE 10 Wenigste Live-Zuschauer
+                </span>
+                <svg id="lowestDe10Chevron" class="w-4 h-4 text-gray-400 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                </svg>
+            </button>
+            <div id="lowestDe10DropdownContent" class="hidden border-t border-gray-700/80 p-3 bg-gray-900/60">
+                <div id="lowestDe10StreamersList" class="flex flex-col gap-2">
                     <p class="text-gray-500 text-xs text-center py-2">Zum Laden öffnen...</p>
                 </div>
             </div>
@@ -196,6 +214,7 @@
         let refreshInterval;
         let isTop10Open = false;
         let isGlobalTop5Open = false;
+        let isLowestDe10Open = false;
 
         function setupPWA() {
             const manifest = {
@@ -327,7 +346,7 @@
             reader.readAsText(file);
         }
 
-        async function fetchTwitchData(endpoint, params) {
+        async function fetchTwitchDataWithPagination(endpoint, params) {
             if (!appSettings.clientId || !appSettings.token) return null;
             try {
                 const searchParams = new URLSearchParams();
@@ -344,12 +363,47 @@
                     if (res.status === 404) return null;
                     throw new Error("API_ERROR");
                 }
-                const data = await res.json();
-                return data.data;
+                return await res.json();
             } catch (error) {
                 if(error.message === "AUTH_ERROR") console.warn("API 401: Token ungültig");
                 return null;
             }
+        }
+
+        async function fetchTwitchData(endpoint, params) {
+            const json = await fetchTwitchDataWithPagination(endpoint, params);
+            return json ? json.data : null;
+        }
+
+        async function fetchLowestGermanStreams(limit = 10, maxPages = 10) {
+            const collected = [];
+            const seenIds = new Set();
+            let cursor = null;
+
+            for (let page = 0; page < maxPages; page++) {
+                const params = { language: 'de', first: 100 };
+                if (cursor) params.after = cursor;
+
+                const response = await fetchTwitchDataWithPagination('streams', params);
+                if (!response || !Array.isArray(response.data)) {
+                    return page === 0 ? null : collected;
+                }
+
+                for (const stream of response.data) {
+                    if (!seenIds.has(stream.user_id)) {
+                        seenIds.add(stream.user_id);
+                        collected.push(stream);
+                    }
+                }
+
+                cursor = response.pagination && response.pagination.cursor ? response.pagination.cursor : null;
+                if (!cursor || response.data.length < 100) {
+                    break;
+                }
+            }
+
+            collected.sort((a, b) => a.viewer_count - b.viewer_count);
+            return collected.slice(0, limit);
         }
 
         function toggleTop10Dropdown() {
@@ -376,6 +430,18 @@
             }
         }
 
+        function toggleLowestDe10Dropdown() {
+            isLowestDe10Open = !isLowestDe10Open;
+            const content = document.getElementById('lowestDe10DropdownContent');
+            const chevron = document.getElementById('lowestDe10Chevron');
+            content.classList.toggle('hidden', !isLowestDe10Open);
+            chevron.classList.toggle('rotate-180', isLowestDe10Open);
+
+            if (isLowestDe10Open) {
+                loadLowestDe10();
+            }
+        }
+
         function addStreamerByName(name, event) {
             if (event) event.stopPropagation();
             const cleanName = (name || '').trim().toLowerCase();
@@ -390,28 +456,9 @@
             showToast(`${cleanName} hinzugefügt!`);
         }
 
-        async function renderTopStreamsList(containerId, queryParams, prefix, emptyMessage, errorMessage, showLanguageBadge = false) {
+        async function renderStreamEntries(containerId, streamsList, prefix, showLanguageBadge = false) {
             const container = document.getElementById(containerId);
-            if (!appSettings.clientId || !appSettings.token) {
-                container.innerHTML = '<p class="text-red-400 text-xs text-center py-2 cursor-pointer underline" onclick="openSettings()">Bitte zuerst API-Daten in den Einstellungen hinterlegen.</p>';
-                return;
-            }
-
-            const topStreams = await fetchTwitchData('streams', queryParams);
-            if (!topStreams) {
-                container.innerHTML = `<p class="text-red-400 text-xs text-center py-2">${errorMessage}</p>`;
-                return;
-            }
-
-            topStreams.sort((a, b) => b.viewer_count - a.viewer_count);
-            const limitedStreams = topStreams.slice(0, queryParams.first || 10);
-
-            if (limitedStreams.length === 0) {
-                container.innerHTML = `<p class="text-gray-500 text-xs text-center py-2">${emptyMessage}</p>`;
-                return;
-            }
-
-            const topLogins = limitedStreams.map(s => s.user_login);
+            const topLogins = streamsList.map(s => s.user_login);
             let usersMap = {};
             const users = await fetchTwitchData('users', { login: topLogins });
             if (users) {
@@ -421,7 +468,7 @@
             }
 
             container.innerHTML = '';
-            limitedStreams.forEach((stream, index) => {
+            streamsList.forEach((stream, index) => {
                 const accordionKey = `${prefix}-${stream.user_login}`;
                 const uptimeStr = calculateUptime(stream.started_at);
                 const profileImg = usersMap[stream.user_login.toLowerCase()] || 'https://static.twitchcdn.net/assets/favicon-32-e29e246c157142c94346.png';
@@ -485,6 +532,30 @@
             });
         }
 
+        async function renderTopStreamsList(containerId, queryParams, prefix, emptyMessage, errorMessage, showLanguageBadge = false) {
+            const container = document.getElementById(containerId);
+            if (!appSettings.clientId || !appSettings.token) {
+                container.innerHTML = '<p class="text-red-400 text-xs text-center py-2 cursor-pointer underline" onclick="openSettings()">Bitte zuerst API-Daten in den Einstellungen hinterlegen.</p>';
+                return;
+            }
+
+            const topStreams = await fetchTwitchData('streams', queryParams);
+            if (!topStreams) {
+                container.innerHTML = `<p class="text-red-400 text-xs text-center py-2">${errorMessage}</p>`;
+                return;
+            }
+
+            topStreams.sort((a, b) => b.viewer_count - a.viewer_count);
+            const limitedStreams = topStreams.slice(0, queryParams.first || 10);
+
+            if (limitedStreams.length === 0) {
+                container.innerHTML = `<p class="text-gray-500 text-xs text-center py-2">${emptyMessage}</p>`;
+                return;
+            }
+
+            await renderStreamEntries(containerId, limitedStreams, prefix, showLanguageBadge);
+        }
+
         async function loadGermanTop10() {
             const container = document.getElementById('top10StreamersList');
             container.innerHTML = '<p class="text-gray-400 text-xs text-center py-2">Lade deutsche Top 10...</p>';
@@ -509,6 +580,29 @@
                 'Fehler beim Laden der weltweiten Top 5.',
                 true
             );
+        }
+
+        async function loadLowestDe10() {
+            const container = document.getElementById('lowestDe10StreamersList');
+            if (!appSettings.clientId || !appSettings.token) {
+                container.innerHTML = '<p class="text-red-400 text-xs text-center py-2 cursor-pointer underline" onclick="openSettings()">Bitte zuerst API-Daten in den Einstellungen hinterlegen.</p>';
+                return;
+            }
+
+            container.innerHTML = '<p class="text-gray-400 text-xs text-center py-2">Suche deutsche Streams mit den wenigsten Zuschauern...</p>';
+
+            const lowestStreams = await fetchLowestGermanStreams(10, 10);
+            if (!lowestStreams) {
+                container.innerHTML = '<p class="text-red-400 text-xs text-center py-2">Fehler beim Laden der deutschen Streams.</p>';
+                return;
+            }
+
+            if (lowestStreams.length === 0) {
+                container.innerHTML = '<p class="text-gray-500 text-xs text-center py-2">Aktuell keine deutschen Streams gefunden.</p>';
+                return;
+            }
+
+            await renderStreamEntries('lowestDe10StreamersList', lowestStreams, 'lowestde10', false);
         }
 
         function handleNotifications(liveData) {
@@ -539,6 +633,9 @@
             }
             if (isGlobalTop5Open) {
                 loadGlobalTop5();
+            }
+            if (isLowestDe10Open) {
+                loadLowestDe10();
             }
 
             if (!appSettings.clientId || !appSettings.token) {
@@ -587,7 +684,7 @@
             acc.classList.toggle('hidden');
             acc.classList.toggle('flex');
             
-            const targetChannel = channelName || accordionId.replace(/^(offline|top10|globaltop5)-/, '');
+            const targetChannel = channelName || accordionId.replace(/^(offline|top10|globaltop5|lowestde10)-/, '');
             if (!acc.classList.contains('hidden') && !accordionId.startsWith('offline-')) {
                 if (!chatSockets[accordionId]) connectChat(targetChannel, accordionId);
                 loadStream(targetChannel, accordionId);
