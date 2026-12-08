@@ -42,7 +42,7 @@
         </form>
 
         <!-- German Top 10 Dropdown -->
-        <div class="mb-8 bg-gray-800/70 border border-gray-700 rounded-xl overflow-hidden shadow-md">
+        <div class="mb-3 bg-gray-800/70 border border-gray-700 rounded-xl overflow-hidden shadow-md">
             <button type="button" onclick="toggleTop10Dropdown()" class="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-gray-800 transition-colors">
                 <span class="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-purple-300">
                     <span class="w-2 h-2 rounded-full bg-purple-400"></span>
@@ -54,6 +54,24 @@
             </button>
             <div id="top10DropdownContent" class="hidden border-t border-gray-700/80 p-3 bg-gray-900/60">
                 <div id="top10StreamersList" class="flex flex-col gap-2">
+                    <p class="text-gray-500 text-xs text-center py-2">Zum Laden öffnen...</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Global Top 5 Dropdown -->
+        <div class="mb-8 bg-gray-800/70 border border-gray-700 rounded-xl overflow-hidden shadow-md">
+            <button type="button" onclick="toggleGlobalTop5Dropdown()" class="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-gray-800 transition-colors">
+                <span class="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-300">
+                    <span class="w-2 h-2 rounded-full bg-blue-400"></span>
+                    Weltweit Top 5 Live (Zuschauer)
+                </span>
+                <svg id="globalTop5Chevron" class="w-4 h-4 text-gray-400 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                </svg>
+            </button>
+            <div id="globalTop5DropdownContent" class="hidden border-t border-gray-700/80 p-3 bg-gray-900/60">
+                <div id="globalTop5StreamersList" class="flex flex-col gap-2">
                     <p class="text-gray-500 text-xs text-center py-2">Zum Laden öffnen...</p>
                 </div>
             </div>
@@ -156,6 +174,7 @@
         let chatSockets = {};
         let refreshInterval;
         let isTop10Open = false;
+        let isGlobalTop5Open = false;
 
         function setupPWA() {
             const manifest = {
@@ -324,6 +343,18 @@
             }
         }
 
+        function toggleGlobalTop5Dropdown() {
+            isGlobalTop5Open = !isGlobalTop5Open;
+            const content = document.getElementById('globalTop5DropdownContent');
+            const chevron = document.getElementById('globalTop5Chevron');
+            content.classList.toggle('hidden', !isGlobalTop5Open);
+            chevron.classList.toggle('rotate-180', isGlobalTop5Open);
+
+            if (isGlobalTop5Open) {
+                loadGlobalTop5();
+            }
+        }
+
         function addStreamerByName(name, event) {
             if (event) event.stopPropagation();
             const cleanName = (name || '').trim().toLowerCase();
@@ -338,30 +369,28 @@
             showToast(`${cleanName} hinzugefügt!`);
         }
 
-        async function loadGermanTop10() {
-            const container = document.getElementById('top10StreamersList');
+        async function renderTopStreamsList(containerId, queryParams, prefix, emptyMessage, errorMessage, showLanguageBadge = false) {
+            const container = document.getElementById(containerId);
             if (!appSettings.clientId || !appSettings.token) {
                 container.innerHTML = '<p class="text-red-400 text-xs text-center py-2 cursor-pointer underline" onclick="openSettings()">Bitte zuerst API-Daten in den Einstellungen hinterlegen.</p>';
                 return;
             }
 
-            container.innerHTML = '<p class="text-gray-400 text-xs text-center py-2">Lade deutsche Top 10...</p>';
-
-            const topStreams = await fetchTwitchData('streams', { language: 'de', first: 10 });
+            const topStreams = await fetchTwitchData('streams', queryParams);
             if (!topStreams) {
-                container.innerHTML = '<p class="text-red-400 text-xs text-center py-2">Fehler beim Laden der deutschen Top 10.</p>';
+                container.innerHTML = `<p class="text-red-400 text-xs text-center py-2">${errorMessage}</p>`;
                 return;
             }
 
             topStreams.sort((a, b) => b.viewer_count - a.viewer_count);
-            const top10 = topStreams.slice(0, 10);
+            const limitedStreams = topStreams.slice(0, queryParams.first || 10);
 
-            if (top10.length === 0) {
-                container.innerHTML = '<p class="text-gray-500 text-xs text-center py-2">Aktuell keine deutschen Streams gefunden.</p>';
+            if (limitedStreams.length === 0) {
+                container.innerHTML = `<p class="text-gray-500 text-xs text-center py-2">${emptyMessage}</p>`;
                 return;
             }
 
-            const topLogins = top10.map(s => s.user_login);
+            const topLogins = limitedStreams.map(s => s.user_login);
             let usersMap = {};
             const users = await fetchTwitchData('users', { login: topLogins });
             if (users) {
@@ -371,11 +400,14 @@
             }
 
             container.innerHTML = '';
-            top10.forEach((stream, index) => {
-                const accordionKey = `top10-${stream.user_login}`;
+            limitedStreams.forEach((stream, index) => {
+                const accordionKey = `${prefix}-${stream.user_login}`;
                 const uptimeStr = calculateUptime(stream.started_at);
                 const profileImg = usersMap[stream.user_login.toLowerCase()] || 'https://static.twitchcdn.net/assets/favicon-32-e29e246c157142c94346.png';
                 const alreadySaved = streamers.includes(stream.user_login.toLowerCase());
+                const langBadge = showLanguageBadge && stream.language
+                    ? `<span class="text-[10px] font-semibold uppercase text-blue-300 bg-blue-500/15 px-1.5 py-0.5 rounded">${stream.language}</span>`
+                    : '';
 
                 const rowHtml = `
                     <div class="bg-gray-800 rounded-lg border border-gray-700 hover:border-purple-500 transition-colors cursor-pointer overflow-hidden" onclick="toggleAccordion('${accordionKey}', '${stream.user_name}')">
@@ -384,7 +416,10 @@
                             <img src="${profileImg}" class="w-8 h-8 rounded-full border border-gray-600 object-cover shrink-0">
                             <div class="flex-1 min-w-0">
                                 <div class="flex justify-between items-center gap-2">
-                                    <span class="font-bold text-sm text-gray-100 truncate">${stream.user_name}</span>
+                                    <div class="flex items-center gap-1.5 min-w-0">
+                                        <span class="font-bold text-sm text-gray-100 truncate">${stream.user_name}</span>
+                                        ${langBadge}
+                                    </div>
                                     <div class="flex items-center gap-2 shrink-0">
                                         <span class="text-xs font-semibold text-red-400 bg-red-400/10 px-1.5 py-0.5 rounded">${stream.viewer_count.toLocaleString()}</span>
                                         <span class="w-2 h-2 rounded-full bg-green-500 live-dot shrink-0"></span>
@@ -429,6 +464,32 @@
             });
         }
 
+        async function loadGermanTop10() {
+            const container = document.getElementById('top10StreamersList');
+            container.innerHTML = '<p class="text-gray-400 text-xs text-center py-2">Lade deutsche Top 10...</p>';
+            await renderTopStreamsList(
+                'top10StreamersList',
+                { language: 'de', first: 10 },
+                'top10',
+                'Aktuell keine deutschen Streams gefunden.',
+                'Fehler beim Laden der deutschen Top 10.',
+                false
+            );
+        }
+
+        async function loadGlobalTop5() {
+            const container = document.getElementById('globalTop5StreamersList');
+            container.innerHTML = '<p class="text-gray-400 text-xs text-center py-2">Lade weltweite Top 5...</p>';
+            await renderTopStreamsList(
+                'globalTop5StreamersList',
+                { first: 5 },
+                'globaltop5',
+                'Aktuell keine Streams gefunden.',
+                'Fehler beim Laden der weltweiten Top 5.',
+                true
+            );
+        }
+
         function handleNotifications(liveData) {
             if (!appSettings.enableNotifications || Notification.permission !== "granted") return;
             const currentlyLive = liveData.map(s => s.user_name.toLowerCase());
@@ -454,6 +515,9 @@
         async function refreshData() {
             if (isTop10Open) {
                 loadGermanTop10();
+            }
+            if (isGlobalTop5Open) {
+                loadGlobalTop5();
             }
 
             if (!appSettings.clientId || !appSettings.token) {
@@ -502,7 +566,7 @@
             acc.classList.toggle('hidden');
             acc.classList.toggle('flex');
             
-            const targetChannel = channelName || accordionId.replace('offline-', '').replace('top10-', '');
+            const targetChannel = channelName || accordionId.replace(/^(offline|top10|globaltop5)-/, '');
             if (!acc.classList.contains('hidden') && !accordionId.startsWith('offline-')) {
                 if (!chatSockets[accordionId]) connectChat(targetChannel, accordionId);
                 loadStream(targetChannel, accordionId);
