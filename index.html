@@ -64,6 +64,18 @@
             <h2 class="text-lg font-bold mb-4">Einstellungen</h2>
             
             <div class="space-y-3 mb-5">
+                <div>
+                    <label class="block text-xs font-medium text-gray-400 mb-1">Twitch Client-ID</label>
+                    <input type="text" id="clientId" class="w-full bg-gray-900 border border-gray-700 rounded px-2.5 py-2 text-sm text-white focus:outline-none focus:border-purple-500" placeholder="Deine Client-ID">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-400 mb-1">OAuth Token</label>
+                    <input type="password" id="token" class="w-full bg-gray-900 border border-gray-700 rounded px-2.5 py-2 text-sm text-white focus:outline-none focus:border-purple-500" placeholder="Dein Token">
+                </div>
+
+                <hr class="border-gray-700 my-3">
+
+                <!-- Toggles -->
                 <div class="flex items-center justify-between bg-gray-700/50 p-2.5 rounded border border-gray-600">
                     <div>
                         <label class="text-sm font-medium text-gray-200">Ultra-Kompakt Ansicht</label>
@@ -88,6 +100,7 @@
 
                 <hr class="border-gray-700 my-3">
 
+                <!-- Backup/Restore -->
                 <div>
                     <label class="block text-xs font-medium text-gray-400 mb-2">Streamer-Liste Backup</label>
                     <div class="flex gap-2">
@@ -101,7 +114,7 @@
             </div>
 
             <div class="flex gap-2 sticky bottom-0 bg-gray-800 pt-2">
-                <button onclick="closeSettings()" class="flex-1 bg-gray-700 hover:bg-gray-600 py-2.5 rounded font-medium text-sm transition-colors">Schließen</button>
+                <button onclick="closeSettings()" class="flex-1 bg-gray-700 hover:bg-gray-600 py-2.5 rounded font-medium text-sm transition-colors">Abbrechen</button>
                 <button onclick="saveSettings()" class="flex-1 bg-purple-600 hover:bg-purple-500 py-2.5 rounded font-medium text-sm transition-colors">Speichern</button>
             </div>
         </div>
@@ -113,8 +126,10 @@
     <script>
         let savedSettings = JSON.parse(localStorage.getItem('twitchTrackerSettings')) || {};
         let appSettings = { 
-            ultraCompactMode: savedSettings.ultraCompactMode !== false,
-            enableNotifications: savedSettings.enableNotifications === true
+            clientId: savedSettings.clientId || '', 
+            token: savedSettings.token || '', 
+            ultraCompactMode: savedSettings.ultraCompactMode !== false, 
+            enableNotifications: savedSettings.enableNotifications === true 
         };
         
         let streamers = JSON.parse(localStorage.getItem('twitchTrackerStreamers')) || [];
@@ -123,11 +138,35 @@
         let chatSockets = {};
         let refreshInterval;
 
+        function setupPWA() {
+            const manifest = {
+                name: "Twitch Tracker",
+                short_name: "TTracker",
+                display: "standalone",
+                background_color: "#111827",
+                theme_color: "#111827",
+                icons: [{ src: "https://static.twitchcdn.net/assets/favicon-32-e29e246c157142c94346.png", sizes: "32x32", type: "image/png" }]
+            };
+            const blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+            const manifestURL = URL.createObjectURL(blob);
+            document.head.insertAdjacentHTML('beforeend', `<link rel="manifest" href="${manifestURL}">`);
+        }
+        setupPWA();
+
         function showToast(msg) {
             const toast = document.getElementById('toast');
             toast.textContent = msg;
             toast.classList.remove('opacity-0');
             setTimeout(() => toast.classList.add('opacity-0'), 3000);
+        }
+
+        function parseTwitchDuration(duration) {
+            if (!duration) return 0;
+            let match = duration.match(/(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/);
+            let hours = parseInt(match[1]) || 0;
+            let minutes = parseInt(match[2]) || 0;
+            let seconds = parseInt(match[3]) || 0;
+            return (hours * 3600) + (minutes * 60) + seconds;
         }
 
         function calculateUptime(startedAt) {
@@ -139,7 +178,36 @@
             return h > 0 ? `${h} Std ${m} Min` : `${m} Min`;
         }
 
+        function timeAgo(dateString) {
+            if (!dateString) return "Unbekannt";
+            const date = new Date(dateString);
+            let diffSec = Math.floor((new Date() - date) / 1000);
+
+            if (diffSec < 0) diffSec = 0;
+
+            if (diffSec < 60) return "Gerade eben";
+            const minutes = Math.floor(diffSec / 60);
+            if (minutes < 60) return `Vor ${minutes} ${minutes === 1 ? 'Minute' : 'Minuten'}`;
+            
+            const hours = Math.floor(minutes / 60);
+            if (hours < 24) return `Vor ${hours} ${hours === 1 ? 'Stunde' : 'Stunden'}`;
+            
+            const days = Math.floor(hours / 24);
+            if (days < 30) return `Vor ${days} ${days === 1 ? 'Tag' : 'Tagen'}`;
+
+            return date.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+        }
+
+        function getAuthHeaders() {
+            return {
+                'Client-ID': appSettings.clientId,
+                'Authorization': `Bearer ${appSettings.token}`
+            };
+        }
+
         function openSettings() {
+            document.getElementById('clientId').value = appSettings.clientId || '';
+            document.getElementById('token').value = appSettings.token || '';
             document.getElementById('ultraCompactMode').checked = appSettings.ultraCompactMode;
             document.getElementById('enableNotifications').checked = appSettings.enableNotifications;
             document.getElementById('settingsModal').classList.remove('hidden');
@@ -150,11 +218,24 @@
         }
 
         function saveSettings() {
+            appSettings.clientId = document.getElementById('clientId').value.trim();
+            let rawToken = document.getElementById('token').value.trim();
+            if (rawToken.toLowerCase().startsWith('oauth:')) {
+                rawToken = rawToken.substring(6);
+            }
+            appSettings.token = rawToken;
             appSettings.ultraCompactMode = document.getElementById('ultraCompactMode').checked;
             appSettings.enableNotifications = document.getElementById('enableNotifications').checked;
+            
             localStorage.setItem('twitchTrackerSettings', JSON.stringify(appSettings));
             closeSettings();
+
+            if (appSettings.enableNotifications && Notification.permission !== "granted" && Notification.permission !== "denied") {
+                Notification.requestPermission();
+            }
+
             refreshData();
+            startInterval();
             showToast("Einstellungen gespeichert!");
         }
 
@@ -174,7 +255,8 @@
                 try {
                     const imported = JSON.parse(e.target.result);
                     if (Array.isArray(imported)) {
-                        streamers = [...new Set([...streamers, ...imported])];
+                        const merged = [...new Set([...streamers, ...imported])];
+                        streamers = merged;
                         localStorage.setItem('twitchTrackerStreamers', JSON.stringify(streamers));
                         showToast("Streamer importiert!");
                         refreshData();
@@ -186,82 +268,91 @@
             reader.readAsText(file);
         }
 
-        // Nutzt den öffentlichen Twitch-GQL-Client (Kein Token nötig!)
-        async function fetchPublicTwitchData(usernames) {
-            if (usernames.length === 0) return [];
+        async function fetchTwitchData(endpoint, params) {
+            if (!appSettings.clientId || !appSettings.token) return null;
             try {
-                const response = await fetch('https://gql.twitch.tv/gql', {
-                    method: 'POST',
-                    headers: { 'Client-Id': 'kimne78kx3ncx6brgo4mv6wki5h1ko' },
-                    body: JSON.stringify(usernames.map(name => ({
-                        operationName: "UseLive",
-                        variables: { channelLogin: name.toLowerCase() },
-                        extensions: { persistedQuery: { version: 1, sha256Hash: "639dbc4f5e5e0b08c3f74c0a116f0d886c646f6c919d7d4c1f6d3f3f6c8d76d4" } }
-                    })))
-                });
-                
-                // Fallback via alternative öffentliche Abfrage falls GQL blockiert
-                if (!response.ok) throw new Error("Fallback nötig");
-                const results = await response.json();
-                
-                let liveStreams = [];
-                results.forEach((res, index) => {
-                    const user = res.data?.user;
-                    if (user?.stream) {
-                        liveStreams.push({
-                            user_login: user.login,
-                            user_name: user.displayName,
-                            title: user.stream.title,
-                            viewer_count: user.stream.viewersCount,
-                            started_at: user.stream.createdAt,
-                            thumbnail_url: user.stream.previewImageURL?.replace('{width}', '320').replace('{height}', '180') || user.profileImageURL,
-                            user_id: user.id
-                        });
+                const searchParams = new URLSearchParams();
+                for (const key in params) {
+                    if (Array.isArray(params[key])) {
+                        params[key].forEach(val => searchParams.append(key, val));
+                    } else {
+                        searchParams.append(key, params[key]);
                     }
-                });
-                return liveStreams;
-            } catch (e) {
-                // Simples Fallback: Direkte Abfrage über Embed-Metadaten
-                let liveStreams = [];
-                for (let name of usernames) {
-                    try {
-                        const res = await fetch(`https://corsproxy.io/?https://www.twitch.tv/${name}`);
-                        // Da CORS blockieren kann, fangen wir es ab
-                    } catch(err) {}
                 }
-                return liveStreams;
+                const res = await fetch(`https://api.twitch.tv/helix/${endpoint}?${searchParams.toString()}`, { headers: getAuthHeaders() });
+                if (!res.ok) {
+                    if (res.status === 401) throw new Error("AUTH_ERROR");
+                    if (res.status === 404) return null;
+                    throw new Error("API_ERROR");
+                }
+                const data = await res.json();
+                return data.data;
+            } catch (error) {
+                if(error.message === "AUTH_ERROR") console.warn("API 401: Token ungültig");
+                return null;
             }
         }
 
+        function handleNotifications(liveData) {
+            if (!appSettings.enableNotifications || Notification.permission !== "granted") return;
+            const currentlyLive = liveData.map(s => s.user_name.toLowerCase());
+            
+            if (!isFirstLoad) {
+                currentlyLive.forEach(name => {
+                    if (previousStates[name] !== 'live') {
+                        new Notification(`${name} ist jetzt LIVE!`, {
+                            body: liveData.find(s => s.user_name.toLowerCase() === name).title,
+                            icon: 'https://static.twitchcdn.net/assets/favicon-32-e29e246c157142c94346.png'
+                        });
+                    }
+                });
+            }
+            
+            streamers.forEach(name => {
+                const n = name.toLowerCase();
+                previousStates[n] = currentlyLive.includes(n) ? 'live' : 'offline';
+            });
+            isFirstLoad = false;
+        }
+
         async function refreshData() {
+            if (!appSettings.clientId || !appSettings.token) {
+                document.getElementById('liveStreamersList').innerHTML = '<p class="text-red-400 text-sm mt-4 cursor-pointer underline" onclick="openSettings()">Bitte API-Daten in den Einstellungen eintragen.</p>';
+                document.getElementById('offlineStreamersList').innerHTML = '';
+                return;
+            }
+
             if (streamers.length === 0) {
                 document.getElementById('liveStreamersList').innerHTML = '<p class="text-gray-500 text-sm">Keine Streamer hinzugefügt.</p>';
                 document.getElementById('offlineStreamersList').innerHTML = '';
                 return;
             }
 
-            // Wir nutzen einen stabilen öffentlichen Weg zur Live-Prüfung
-            let liveStreams = [];
-            let offlineNames = [...streamers];
-
-            for (let name of streamers) {
-                try {
-                    // Öffentliche Twitch-API Schnittstelle für Stream-Status
-                    const res = await fetch(`https://api.twitch.tv/helix/streams?user_login=${name}`, {
-                        headers: { 'Client-ID': 'kimne78kx3ncx6brgo4mv6wki5h1ko' }
-                    });
-                    if (res.ok) {
-                        const json = await res.json();
-                        if (json.data && json.data.length > 0) {
-                            liveStreams.push(json.data[0]);
-                            offlineNames = offlineNames.filter(s => s.toLowerCase() !== name.toLowerCase());
-                        }
-                    }
-                } catch(err) {}
+            const liveStreams = await fetchTwitchData('streams', { user_login: streamers });
+            
+            if (!liveStreams) {
+                document.getElementById('liveStreamersList').innerHTML = '<p class="text-red-400 text-sm">API-Fehler. Token überprüfen.</p>';
+                renderErrorStreamers(streamers);
+                return;
             }
 
             liveStreams.sort((a, b) => b.viewer_count - a.viewer_count);
-            renderLiveStreamers(liveStreams);
+            handleNotifications(liveStreams);
+
+            const liveNames = liveStreams.map(s => s.user_login);
+            const offlineNames = streamers.filter(s => !liveNames.includes(s.toLowerCase()));
+
+            let liveUsersMap = {};
+            if (liveNames.length > 0) {
+                const liveUsers = await fetchTwitchData('users', { login: liveNames });
+                if (liveUsers) {
+                    liveUsers.forEach(u => {
+                        liveUsersMap[u.login.toLowerCase()] = u.profile_image_url;
+                    });
+                }
+            }
+
+            renderLiveStreamers(liveStreams, liveUsersMap);
             renderOfflineStreamers(offlineNames);
         }
 
@@ -270,8 +361,10 @@
             acc.classList.toggle('hidden');
             acc.classList.toggle('flex');
             
-            if (!acc.classList.contains('hidden') && !chatSockets[name]) {
-                connectChat(name);
+            const cleanName = name.replace('offline-', '');
+            if (!acc.classList.contains('hidden') && !name.startsWith('offline-')) {
+                if (!chatSockets[cleanName]) connectChat(cleanName);
+                loadStream(cleanName);
             }
         }
 
@@ -282,30 +375,43 @@
             refreshData();
         }
 
-        function renderLiveStreamers(liveData) {
+        function renderErrorStreamers(names) {
+            const container = document.getElementById('offlineStreamersList');
+            container.innerHTML = '';
+            names.forEach(name => {
+                container.insertAdjacentHTML('beforeend', `
+                    <div class="bg-gray-800/50 rounded-lg border border-red-900/50 p-3 flex justify-between items-center">
+                        <span class="text-gray-300 font-bold truncate pr-2">${name}</span>
+                        <div class="flex gap-2 items-center shrink-0">
+                            <span class="text-[10px] text-red-400 bg-red-900/20 px-2 py-1 rounded">API Blockiert</span>
+                            <button onclick="removeStreamer('${name}', event)" class="text-gray-600 hover:text-red-400 p-1"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
+                        </div>
+                    </div>
+                `);
+            });
+        }
+
+        function renderLiveStreamers(liveData, liveUsersMap = {}) {
             const container = document.getElementById('liveStreamersList');
             container.innerHTML = '';
             
-            if (liveData.length === 0) {
-                container.innerHTML = '<p class="text-gray-500 text-xs italic">Aktuell ist niemand live.</p>';
-                return;
-            }
-
             liveData.forEach(stream => {
                 const isCompact = appSettings.ultraCompactMode;
                 const uptimeStr = calculateUptime(stream.started_at);
+                const profileImg = liveUsersMap[stream.user_login.toLowerCase()] || 'https://static.twitchcdn.net/assets/favicon-32-e29e246c157142c94346.png';
                 
                 const cardHtml = isCompact 
                 ? `
                 <div class="bg-gray-800 rounded-lg border border-gray-700 hover:border-purple-500 transition-colors cursor-pointer overflow-hidden" onclick="toggleAccordion('${stream.user_name}')">
                     <div class="flex items-center px-3 py-2 gap-3">
-                        <img src="${stream.thumbnail_url.replace('{width}', '50').replace('{height}', '50')}" class="w-8 h-8 rounded-full border border-gray-600 object-cover shrink-0">
+                        <img src="${profileImg}" class="w-8 h-8 rounded-full border border-gray-600 object-cover shrink-0">
                         <div class="flex-1 min-w-0">
                             <div class="flex justify-between items-center">
                                 <span class="font-bold text-gray-100 truncate pr-2">${stream.user_name}</span>
                                 <div class="flex items-center gap-2 shrink-0">
                                     <span class="text-xs font-semibold text-red-400 bg-red-400/10 px-1.5 py-0.5 rounded">${stream.viewer_count.toLocaleString()}</span>
                                     <span class="w-2 h-2 rounded-full bg-green-500 live-dot shrink-0"></span>
+                                    <button onclick="removeStreamer('${stream.user_name}', event)" class="text-gray-500 hover:text-red-400 p-1 ml-1 shrink-0"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
                                 </div>
                             </div>
                             <div class="text-[11px] text-gray-400 truncate mt-0.5">${stream.title}</div>
@@ -315,7 +421,7 @@
                 : `
                 <div class="bg-gray-800 rounded-lg border border-gray-700 hover:border-purple-500 transition-colors cursor-pointer overflow-hidden" onclick="toggleAccordion('${stream.user_name}')">
                     <div class="p-4 sm:p-5 flex gap-4 items-center">
-                        <img src="${stream.thumbnail_url.replace('{width}', '80').replace('{height}', '80')}" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full border-2 border-green-500 object-cover shadow-lg shrink-0">
+                        <img src="${profileImg}" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full border-2 border-green-500 object-cover shadow-lg shrink-0">
                         <div class="flex-1 min-w-0">
                             <div class="flex justify-between items-start mb-1">
                                 <h3 class="font-bold text-lg sm:text-xl text-white truncate pr-2">${stream.user_name}</h3>
@@ -334,18 +440,27 @@
                         <div class="px-4 py-3 bg-gray-800/80 border-b border-gray-700/50">
                             <div class="text-sm text-gray-100 font-medium break-words mb-1">${stream.title}</div>
                             <div class="text-xs text-green-400 font-semibold flex items-center gap-1">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                                 Online seit: ${uptimeStr}
                             </div>
                         </div>
+                        
                         <div class="p-2 grid grid-cols-2 gap-2 border-b border-gray-800">
-                            <button onclick="document.getElementById('chat-${stream.user_name}').classList.remove('hidden'); document.getElementById('stream-${stream.user_name}').classList.add('hidden'); event.stopPropagation();" class="text-xs bg-gray-800 hover:bg-gray-700 py-2 rounded font-medium">Live Chat</button>
-                            <button onclick="document.getElementById('stream-${stream.user_name}').classList.remove('hidden'); document.getElementById('chat-${stream.user_name}').classList.add('hidden'); loadStream('${stream.user_name}'); event.stopPropagation();" class="text-xs bg-gray-800 hover:bg-gray-700 py-2 rounded font-medium text-purple-400">Watch</button>
+                            <button onclick="document.getElementById('live-view-${stream.user_name}').classList.remove('hidden'); document.getElementById('clips-${stream.user_name}').classList.add('hidden'); event.stopPropagation();" class="text-xs bg-gray-800 hover:bg-gray-700 py-2 rounded font-medium text-purple-400">Stream & Chat</button>
+                            <button onclick="document.getElementById('clips-${stream.user_name}').classList.remove('hidden'); document.getElementById('live-view-${stream.user_name}').classList.add('hidden'); loadClips('${stream.user_id}', '${stream.user_name}'); event.stopPropagation();" class="text-xs bg-gray-800 hover:bg-gray-700 py-2 rounded font-medium">Top 5 Clips</button>
                         </div>
-                        <div id="chat-${stream.user_name}" class="h-48 overflow-y-auto p-3 text-sm flex flex-col gap-1 chat-box" onclick="event.stopPropagation()">
-                            <div class="text-gray-500 text-xs text-center italic">Verbinde zum Chat...</div>
+
+                        <div id="live-view-${stream.user_name}" class="flex flex-col" onclick="event.stopPropagation()">
+                            <div id="stream-${stream.user_name}" class="p-0 bg-black aspect-video relative border-b border-gray-800">
+                                <div class="absolute inset-0 flex items-center justify-center text-gray-500 text-sm">Stream wird geladen...</div>
+                            </div>
+                            <div id="chat-${stream.user_name}" class="h-52 overflow-y-auto p-3 text-sm flex flex-col gap-1 chat-box bg-gray-950/60">
+                                <div class="text-gray-500 text-xs text-center italic">Verbinde zum Chat...</div>
+                            </div>
                         </div>
-                        <div id="stream-${stream.user_name}" class="hidden p-0 bg-black aspect-video relative" onclick="event.stopPropagation()">
-                            <div class="absolute inset-0 flex items-center justify-center text-gray-500 text-sm">Wird geladen...</div>
+
+                        <div id="clips-${stream.user_name}" class="hidden p-3 flex flex-col gap-3" onclick="event.stopPropagation()">
+                            <div class="text-gray-500 text-xs text-center">Lade neueste Clips...</div>
                         </div>
                     </div>
                 </div>`;
@@ -354,32 +469,102 @@
             });
         }
 
-        function renderOfflineStreamers(offlineNames) {
+        async function renderOfflineStreamers(offlineNames) {
             const container = document.getElementById('offlineStreamersList');
             container.innerHTML = '';
             
-            if (offlineNames.length === 0) {
-                container.innerHTML = '<p class="text-gray-500 text-xs italic">Keine offline Streamer.</p>';
+            if(offlineNames.length === 0) return;
+
+            const users = await fetchTwitchData('users', { login: offlineNames });
+            
+            if (!users) {
+                renderErrorStreamers(offlineNames);
                 return;
             }
 
-            offlineNames.forEach(name => {
+            for (const user of users) {
+                const videos = await fetchTwitchData('videos', { user_id: user.id, type: 'archive', first: 1 });
+                const schedule = await fetchTwitchData('schedule', { broadcaster_id: user.id });
+                
+                let lastOnlineTimestamp = 0;
+
+                if (videos && videos.length > 0) {
+                    const vod = videos[0];
+                    const startTime = new Date(vod.created_at).getTime();
+                    const durationSec = parseTwitchDuration(vod.duration);
+                    lastOnlineTimestamp = startTime + (durationSec * 1000);
+                }
+
+                const clipStartDate = new Date();
+                clipStartDate.setDate(clipStartDate.getDate() - 7);
+                const clips = await fetchTwitchData('clips', { 
+                    broadcaster_id: user.id, 
+                    first: 50, 
+                    started_at: clipStartDate.toISOString() 
+                });
+
+                if (clips && clips.length > 0) {
+                    clips.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+                    const newestClipTime = new Date(clips[0].created_at).getTime();
+                    
+                    if (newestClipTime > lastOnlineTimestamp) {
+                        lastOnlineTimestamp = newestClipTime;
+                    }
+                }
+
+                const lastOnline = lastOnlineTimestamp > 0 ? timeAgo(new Date(lastOnlineTimestamp).toISOString()) : 'Unbekannt';
+                
+                let scheduleText = '';
+                if (schedule && schedule.segments && schedule.segments.length > 0) {
+                    const nextStream = new Date(schedule.segments[0].start_time);
+                    if (nextStream > new Date()) {
+                        const days = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+                        scheduleText = `Geplant: ${days[nextStream.getDay()]}, ${nextStream.getHours().toString().padStart(2, '0')}:${nextStream.getMinutes().toString().padStart(2, '0')} Uhr`;
+                    }
+                }
+
                 const isCompact = appSettings.ultraCompactMode;
                 const cardHtml = isCompact
                 ? `
-                <div class="bg-gray-800 rounded-lg border border-gray-700/50 p-2.5 flex justify-between items-center opacity-75">
-                    <span class="font-bold text-gray-300 truncate pr-2"># ${name}</span>
-                    <button onclick="removeStreamer('${name}', event)" class="text-gray-500 hover:text-red-400 p-1"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
-                </div>
+                <div class="bg-gray-800 rounded-lg border border-gray-700/50 hover:border-gray-600 transition-colors cursor-pointer overflow-hidden opacity-75" onclick="toggleAccordion('offline-${user.login}')">
+                    <div class="flex items-center px-3 py-2 gap-3">
+                        <img src="${user.profile_image_url}" class="w-8 h-8 rounded-full border border-gray-700 grayscale object-cover shrink-0">
+                        <div class="flex-1 min-w-0">
+                            <div class="flex justify-between items-center">
+                                <span class="font-bold text-gray-300 truncate pr-2">${user.display_name}</span>
+                                <span class="text-[10px] text-gray-500 shrink-0">${lastOnline}</span>
+                            </div>
+                            ${scheduleText ? `<div class="text-[11px] text-purple-400 mt-0.5 truncate">${scheduleText}</div>` : ''}
+                        </div>
+                        <button onclick="removeStreamer('${user.login}', event)" class="text-gray-600 hover:text-red-400 p-1 ml-1 shrink-0"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
+                    </div>
                 `
                 : `
-                <div class="bg-gray-800/50 rounded-lg border border-gray-700/50 p-4 flex justify-between items-center opacity-85">
-                    <span class="font-bold text-base text-gray-300 truncate pr-2"># ${name}</span>
-                    <button onclick="removeStreamer('${name}', event)" class="text-gray-500 hover:text-red-400 p-1"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
-                </div>
+                <div class="bg-gray-800/50 rounded-lg border border-gray-700/50 hover:border-gray-600 transition-colors cursor-pointer opacity-80" onclick="toggleAccordion('offline-${user.login}')">
+                    <div class="p-4 sm:p-5 flex items-center gap-4">
+                        <img src="${user.profile_image_url}" class="w-12 h-12 sm:w-16 sm:h-16 rounded-full border border-gray-600 grayscale shrink-0">
+                        <div class="flex-1 min-w-0">
+                            <div class="flex justify-between">
+                                <h3 class="font-bold text-lg sm:text-xl text-gray-300 truncate pr-2">${user.display_name}</h3>
+                                <button onclick="removeStreamer('${user.login}', event)" class="text-gray-600 hover:text-red-400 p-1 shrink-0"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
+                            </div>
+                            <p class="text-xs sm:text-sm text-gray-500 mt-1">Zuletzt online: ${lastOnline}</p>
+                            ${scheduleText ? `<p class="text-xs sm:text-sm text-purple-400 mt-1">${scheduleText}</p>` : ''}
+                        </div>
+                    </div>
                 `;
-                container.insertAdjacentHTML('beforeend', cardHtml);
-            });
+
+                const accordionHtml = `
+                    <div id="accordion-offline-${user.login}" class="hidden flex-col bg-gray-900 border-t border-gray-700">
+                        <div class="p-2 border-b border-gray-800">
+                            <button onclick="loadClips('${user.id}', 'offline-${user.login}'); event.stopPropagation();" class="w-full text-xs bg-gray-800 hover:bg-gray-700 py-2 rounded font-medium">Top 5 Clips laden</button>
+                        </div>
+                        <div id="clips-offline-${user.login}" class="p-3 flex flex-col gap-3" onclick="event.stopPropagation()"></div>
+                    </div>
+                </div>`;
+                
+                container.insertAdjacentHTML('beforeend', cardHtml + accordionHtml);
+            }
         }
 
         function connectChat(channel) {
@@ -417,9 +602,54 @@
             };
         }
 
+        async function loadClips(userId, containerIdSuffix) {
+            const container = document.getElementById(`clips-${containerIdSuffix}`);
+            if(container.dataset.loaded === "true") return;
+            
+            container.innerHTML = '<div class="text-gray-500 text-xs text-center">Lade neueste Clips der letzten 7 Tage...</div>';
+            
+            const startDate = new Date();
+            startDate.setDate(startDate.getDate() - 7);
+            
+            const clips = await fetchTwitchData('clips', { 
+                broadcaster_id: userId, 
+                first: 100,
+                started_at: startDate.toISOString()
+            });
+
+            if(!clips || clips.length === 0) {
+                container.innerHTML = '<div class="text-gray-500 text-xs text-center">Keine Clips in den letzten 7 Tagen gefunden.</div>';
+                return;
+            }
+
+            clips.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+            const top5 = clips.slice(0, 5);
+
+            container.innerHTML = '';
+            const parentDomain = window.location.hostname || 'localhost';
+
+            top5.forEach(clip => {
+                const embedUrl = `${clip.embed_url}&parent=${parentDomain}&autoplay=false`;
+                container.insertAdjacentHTML('beforeend', `
+                    <div class="bg-gray-800 rounded overflow-hidden border border-gray-700">
+                        <div class="px-2 py-1 text-[11px] text-gray-300 font-medium flex justify-between items-center">
+                            <span class="truncate pr-2">${clip.title}</span>
+                            <div class="flex items-center gap-2 shrink-0">
+                                <span class="text-[10px] text-gray-400">${timeAgo(clip.created_at)}</span>
+                                <span class="text-purple-400 font-bold">${clip.view_count} 👀</span>
+                            </div>
+                        </div>
+                        <iframe src="${embedUrl}" class="w-full aspect-video border-t border-gray-700" allowfullscreen></iframe>
+                    </div>
+                `);
+            });
+            container.dataset.loaded = "true";
+        }
+
         function loadStream(channel) {
             const container = document.getElementById(`stream-${channel}`);
             if(container.dataset.loaded === "true") return;
+            
             const parentDomain = window.location.hostname || 'localhost';
             container.innerHTML = `<iframe src="https://player.twitch.tv/?channel=${channel}&parent=${parentDomain}&autoplay=true" class="w-full h-full absolute inset-0" allowfullscreen></iframe>`;
             container.dataset.loaded = "true";
@@ -433,6 +663,8 @@
                 streamers.push(name);
                 localStorage.setItem('twitchTrackerStreamers', JSON.stringify(streamers));
                 input.value = '';
+                
+                renderErrorStreamers([name]); 
                 refreshData();
                 showToast(`${name} hinzugefügt!`);
             }
@@ -440,11 +672,15 @@
 
         function startInterval() {
             if(refreshInterval) clearInterval(refreshInterval);
-            refreshInterval = setInterval(refreshData, 60000);
+            refreshInterval = setInterval(refreshData, 1200000);
         }
 
-        refreshData();
-        startInterval();
+        if (appSettings.clientId) {
+            refreshData();
+            startInterval();
+        } else {
+            document.getElementById('liveStreamersList').innerHTML = '<p class="text-purple-400 text-sm mt-4 cursor-pointer underline" onclick="openSettings()">Bitte zuerst API-Tokens in den Einstellungen hinterlegen.</p>';
+        }
     </script>
 </body>
 </html>
