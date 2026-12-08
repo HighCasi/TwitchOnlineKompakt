@@ -36,10 +36,28 @@
     <main class="container mx-auto px-4 py-6 pb-20 max-w-3xl">
         
         <!-- Add Streamer Form -->
-        <form id="addStreamerForm" class="flex gap-2 mb-8">
+        <form id="addStreamerForm" class="flex gap-2 mb-6">
             <input type="text" id="streamerInput" placeholder="Streamer Name..." class="flex-1 min-w-0 bg-gray-800 border border-gray-700 rounded-lg px-3 py-3 text-white focus:outline-none focus:border-purple-500 shadow-inner" required>
             <button type="submit" class="bg-purple-600 hover:bg-purple-500 px-4 py-3 rounded-lg font-semibold transition-colors shadow-lg shrink-0">Hinzufügen</button>
         </form>
+
+        <!-- German Top 10 Dropdown -->
+        <div class="mb-8 bg-gray-800/70 border border-gray-700 rounded-xl overflow-hidden shadow-md">
+            <button type="button" onclick="toggleTop10Dropdown()" class="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-gray-800 transition-colors">
+                <span class="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-purple-300">
+                    <span class="w-2 h-2 rounded-full bg-purple-400"></span>
+                    DE Top 10 Live (Zuschauer)
+                </span>
+                <svg id="top10Chevron" class="w-4 h-4 text-gray-400 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                </svg>
+            </button>
+            <div id="top10DropdownContent" class="hidden border-t border-gray-700/80 p-3 bg-gray-900/60">
+                <div id="top10StreamersList" class="flex flex-col gap-2">
+                    <p class="text-gray-500 text-xs text-center py-2">Zum Laden öffnen...</p>
+                </div>
+            </div>
+        </div>
 
         <!-- Live Streamers -->
         <div class="mb-8">
@@ -137,6 +155,7 @@
         let isFirstLoad = true;
         let chatSockets = {};
         let refreshInterval;
+        let isTop10Open = false;
 
         function setupPWA() {
             const manifest = {
@@ -293,6 +312,123 @@
             }
         }
 
+        function toggleTop10Dropdown() {
+            isTop10Open = !isTop10Open;
+            const content = document.getElementById('top10DropdownContent');
+            const chevron = document.getElementById('top10Chevron');
+            content.classList.toggle('hidden', !isTop10Open);
+            chevron.classList.toggle('rotate-180', isTop10Open);
+
+            if (isTop10Open) {
+                loadGermanTop10();
+            }
+        }
+
+        function addStreamerByName(name, event) {
+            if (event) event.stopPropagation();
+            const cleanName = (name || '').trim().toLowerCase();
+            if (!cleanName) return;
+            if (streamers.includes(cleanName)) {
+                showToast(`${cleanName} ist bereits in der Liste.`);
+                return;
+            }
+            streamers.push(cleanName);
+            localStorage.setItem('twitchTrackerStreamers', JSON.stringify(streamers));
+            refreshData();
+            showToast(`${cleanName} hinzugefügt!`);
+        }
+
+        async function loadGermanTop10() {
+            const container = document.getElementById('top10StreamersList');
+            if (!appSettings.clientId || !appSettings.token) {
+                container.innerHTML = '<p class="text-red-400 text-xs text-center py-2 cursor-pointer underline" onclick="openSettings()">Bitte zuerst API-Daten in den Einstellungen hinterlegen.</p>';
+                return;
+            }
+
+            container.innerHTML = '<p class="text-gray-400 text-xs text-center py-2">Lade deutsche Top 10...</p>';
+
+            const topStreams = await fetchTwitchData('streams', { language: 'de', first: 10 });
+            if (!topStreams) {
+                container.innerHTML = '<p class="text-red-400 text-xs text-center py-2">Fehler beim Laden der deutschen Top 10.</p>';
+                return;
+            }
+
+            topStreams.sort((a, b) => b.viewer_count - a.viewer_count);
+            const top10 = topStreams.slice(0, 10);
+
+            if (top10.length === 0) {
+                container.innerHTML = '<p class="text-gray-500 text-xs text-center py-2">Aktuell keine deutschen Streams gefunden.</p>';
+                return;
+            }
+
+            const topLogins = top10.map(s => s.user_login);
+            let usersMap = {};
+            const users = await fetchTwitchData('users', { login: topLogins });
+            if (users) {
+                users.forEach(u => {
+                    usersMap[u.login.toLowerCase()] = u.profile_image_url;
+                });
+            }
+
+            container.innerHTML = '';
+            top10.forEach((stream, index) => {
+                const accordionKey = `top10-${stream.user_login}`;
+                const uptimeStr = calculateUptime(stream.started_at);
+                const profileImg = usersMap[stream.user_login.toLowerCase()] || 'https://static.twitchcdn.net/assets/favicon-32-e29e246c157142c94346.png';
+                const alreadySaved = streamers.includes(stream.user_login.toLowerCase());
+
+                const rowHtml = `
+                    <div class="bg-gray-800 rounded-lg border border-gray-700 hover:border-purple-500 transition-colors cursor-pointer overflow-hidden" onclick="toggleAccordion('${accordionKey}', '${stream.user_name}')">
+                        <div class="flex items-center px-3 py-2 gap-2.5">
+                            <span class="text-xs font-bold text-purple-400 w-5 text-center shrink-0">#${index + 1}</span>
+                            <img src="${profileImg}" class="w-8 h-8 rounded-full border border-gray-600 object-cover shrink-0">
+                            <div class="flex-1 min-w-0">
+                                <div class="flex justify-between items-center gap-2">
+                                    <span class="font-bold text-sm text-gray-100 truncate">${stream.user_name}</span>
+                                    <div class="flex items-center gap-2 shrink-0">
+                                        <span class="text-xs font-semibold text-red-400 bg-red-400/10 px-1.5 py-0.5 rounded">${stream.viewer_count.toLocaleString()}</span>
+                                        <span class="w-2 h-2 rounded-full bg-green-500 live-dot shrink-0"></span>
+                                        <button type="button" onclick="addStreamerByName('${stream.user_login}', event)" class="text-[11px] px-2 py-0.5 rounded ${alreadySaved ? 'bg-gray-700 text-gray-400' : 'bg-purple-600 hover:bg-purple-500 text-white font-medium'} transition-colors">
+                                            ${alreadySaved ? 'Gespeichert' : '+ Liste'}
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="text-[11px] text-gray-400 truncate mt-0.5">${stream.title}</div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+
+                const accordionHtml = `
+                    <div id="accordion-${accordionKey}" class="hidden flex-col bg-gray-900 border border-t-0 border-gray-700 rounded-b-lg -mt-1 mb-1 overflow-hidden">
+                        <div class="px-4 py-2.5 bg-gray-800/80 border-b border-gray-700/50">
+                            <div class="text-xs text-gray-100 font-medium break-words mb-1">${stream.title}</div>
+                            <div class="text-[11px] text-green-400 font-semibold">
+                                ${stream.game_name ? `${stream.game_name} • ` : ''}Online seit: ${uptimeStr}
+                            </div>
+                        </div>
+                        <div class="p-2 grid grid-cols-2 gap-2 border-b border-gray-800">
+                            <button type="button" onclick="document.getElementById('live-view-${accordionKey}').classList.remove('hidden'); document.getElementById('clips-${accordionKey}').classList.add('hidden'); event.stopPropagation();" class="text-xs bg-gray-800 hover:bg-gray-700 py-1.5 rounded font-medium text-purple-400">Stream & Chat</button>
+                            <button type="button" onclick="document.getElementById('clips-${accordionKey}').classList.remove('hidden'); document.getElementById('live-view-${accordionKey}').classList.add('hidden'); loadClips('${stream.user_id}', '${accordionKey}'); event.stopPropagation();" class="text-xs bg-gray-800 hover:bg-gray-700 py-1.5 rounded font-medium">Top 5 Clips</button>
+                        </div>
+                        <div id="live-view-${accordionKey}" class="flex flex-col" onclick="event.stopPropagation()">
+                            <div id="stream-${accordionKey}" class="p-0 bg-black aspect-video relative border-b border-gray-800">
+                                <div class="absolute inset-0 flex items-center justify-center text-gray-500 text-sm">Stream wird geladen...</div>
+                            </div>
+                            <div id="chat-${accordionKey}" class="h-48 overflow-y-auto p-3 text-sm flex flex-col gap-1 chat-box bg-gray-950/60">
+                                <div class="text-gray-500 text-xs text-center italic">Verbinde zum Chat...</div>
+                            </div>
+                        </div>
+                        <div id="clips-${accordionKey}" class="hidden p-3 flex flex-col gap-3" onclick="event.stopPropagation()">
+                            <div class="text-gray-500 text-xs text-center">Lade neueste Clips...</div>
+                        </div>
+                    </div>
+                `;
+
+                container.insertAdjacentHTML('beforeend', rowHtml + accordionHtml);
+            });
+        }
+
         function handleNotifications(liveData) {
             if (!appSettings.enableNotifications || Notification.permission !== "granted") return;
             const currentlyLive = liveData.map(s => s.user_name.toLowerCase());
@@ -316,6 +452,10 @@
         }
 
         async function refreshData() {
+            if (isTop10Open) {
+                loadGermanTop10();
+            }
+
             if (!appSettings.clientId || !appSettings.token) {
                 document.getElementById('liveStreamersList').innerHTML = '<p class="text-red-400 text-sm mt-4 cursor-pointer underline" onclick="openSettings()">Bitte API-Daten in den Einstellungen eintragen.</p>';
                 document.getElementById('offlineStreamersList').innerHTML = '';
@@ -356,15 +496,16 @@
             renderOfflineStreamers(offlineNames);
         }
 
-        function toggleAccordion(name) {
-            const acc = document.getElementById(`accordion-${name}`);
+        function toggleAccordion(accordionId, channelName = null) {
+            const acc = document.getElementById(`accordion-${accordionId}`);
+            if (!acc) return;
             acc.classList.toggle('hidden');
             acc.classList.toggle('flex');
             
-            const cleanName = name.replace('offline-', '');
-            if (!acc.classList.contains('hidden') && !name.startsWith('offline-')) {
-                if (!chatSockets[cleanName]) connectChat(cleanName);
-                loadStream(cleanName);
+            const targetChannel = channelName || accordionId.replace('offline-', '').replace('top10-', '');
+            if (!acc.classList.contains('hidden') && !accordionId.startsWith('offline-')) {
+                if (!chatSockets[accordionId]) connectChat(targetChannel, accordionId);
+                loadStream(targetChannel, accordionId);
             }
         }
 
@@ -567,10 +708,10 @@
             }
         }
 
-        function connectChat(channel) {
-            if(chatSockets[channel]) return;
+        function connectChat(channel, elementIdSuffix = channel) {
+            if(chatSockets[elementIdSuffix]) return;
             const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
-            chatSockets[channel] = ws;
+            chatSockets[elementIdSuffix] = ws;
             
             ws.onopen = () => {
                 ws.send('CAP REQ :twitch.tv/tags twitch.tv/commands');
@@ -587,7 +728,7 @@
                     } else if (line.includes('PRIVMSG')) {
                         const match = line.match(/display-name=([^;]+).*PRIVMSG #[^:]+:(.+)/);
                         if (match) {
-                            const chatBox = document.getElementById(`chat-${channel}`);
+                            const chatBox = document.getElementById(`chat-${elementIdSuffix}`);
                             if(!chatBox) return;
                             
                             const msgEl = document.createElement('div');
@@ -646,9 +787,9 @@
             container.dataset.loaded = "true";
         }
 
-        function loadStream(channel) {
-            const container = document.getElementById(`stream-${channel}`);
-            if(container.dataset.loaded === "true") return;
+        function loadStream(channel, elementIdSuffix = channel) {
+            const container = document.getElementById(`stream-${elementIdSuffix}`);
+            if(!container || container.dataset.loaded === "true") return;
             
             const parentDomain = window.location.hostname || 'localhost';
             container.innerHTML = `<iframe src="https://player.twitch.tv/?channel=${channel}&parent=${parentDomain}&autoplay=true" class="w-full h-full absolute inset-0" allowfullscreen></iframe>`;
